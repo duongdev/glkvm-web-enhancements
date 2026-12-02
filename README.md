@@ -27,7 +27,8 @@ The GLKVM web UI is great, but it always uses your system's **default** speaker 
 | 🧹 | **Auto-collapse toolbar** | Collapses the top toolbar on load and centers the expand handle. |
 | 🔈 | **Speaker / mic on by default** | Optionally enable the remote speaker and/or microphone automatically when the page loads. |
 | ⌨️ | **Capture keyboard shortcuts** | Uses the Keyboard Lock API in fullscreen to forward Cmd+R/W/T and other shortcuts to the remote instead of the local browser. |
-| 🖥️ | **Status bar in fullscreen** | Keeps the bottom bar (speaker, mic, stats) and toolbar visible in fullscreen by intercepting GLKVM's fullscreen button and suppressing its `fullscreenchange` handler. |
+| 🖥️ | **Auto-hiding bars in fullscreen** | Hides the toolbar and status bar in fullscreen; hover the top or bottom edge to show one. It does this by intercepting GLKVM's fullscreen button and `fullscreenchange` handler, which would otherwise unmount them. |
+| 🖱️ | **Mouse jiggler toggle** | One-click button next to the mouse status icon, using the device's own HID API. |
 | 🎨 | **Active-state icon** | The toolbar icon shows in color only on tabs where the extension is running, and stays monotone everywhere else. |
 | ⚙️ | **Options page** | Toggle each behavior on/off; preferences sync across your Chrome profile. |
 
@@ -75,7 +76,7 @@ Then reload the extension.
 **Display**
 - **Collapse toolbar by default**
 - **Show network consumption**
-- **Show status bar in fullscreen** — keeps the bottom bar and toolbar visible while in fullscreen
+- **Auto-hide bars in fullscreen** — hides the toolbar and status bar in fullscreen; hover the top or bottom edge to show them
 
 **Audio**
 - **Enable speaker by default**

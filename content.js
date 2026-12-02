@@ -1,6 +1,6 @@
 // GLKVM Web Enhancements — runs in the page's MAIN world at document_start.
 // Hooks media APIs before the SPA uses them, then adds device-picker chevrons
-// next to the speaker/mic icons, a PiP button, data totals, and toolbar tweaks.
+// next to the speaker/mic icons, a PiP button, data totals, and fullscreen tweaks.
 // Feature toggles are read from a DOM attribute mirrored by bridge.js.
 (function () {
   "use strict";
@@ -318,6 +318,55 @@
     return u ? (u.closest(".volume-icon") || u.closest("span")) : null;
   }
 
+  // --- 8b. Mouse jiggler toggle, right of the mouse status icon. Uses kvmd's HID API
+  //         with the session cookie the web UI already holds. ---
+  const JIG = '<svg viewBox="0 0 24 24" width="22" height="22" style="display:block" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="7" y="4" width="10" height="16" rx="5"/><path d="M12 4v6M7 10h10M3.5 8.5c-1.2 2.3-1.2 4.7 0 7M20.5 8.5c1.2 2.3 1.2 4.7 0 7"/></svg>';
+  let jigState = null; // {enabled, active}; null until the API answers
+
+  function paintJiggler() {
+    const b = document.getElementById("kvm-ext-jig");
+    if (!b) return;
+    const on = !!(jigState && jigState.active);
+    b.style.display = jigState && jigState.enabled ? "inline-flex" : "none";
+    b.style.color = on ? "var(--gl-color-brand-primary,#1f6feb)" : "var(--gl-color-text-level2,#9aa)";
+    b.title = "Mouse jiggler: " + (on ? "on" : "off");
+    b.setAttribute("aria-pressed", String(on));
+  }
+  async function refreshJiggler() {
+    if (!document.getElementById("kvm-ext-jig")) return;
+    try { jigState = (await (await fetch("api/hid")).json()).result.jiggler || null; }
+    catch (_) { jigState = null; }
+    paintJiggler();
+  }
+  // The web UI keeps its own `mouse_jiggle` preference and re-applies it on every load,
+  // so save it through its Pinia store (which also keeps its in-memory copy right).
+  async function saveJigglerPref(on) {
+    const app = document.querySelector("#app");
+    const store = app && app.__vue_app__ && app.__vue_app__.config.globalProperties.$pinia._s.get("serverStorage");
+    if (store) await store.setStorage("mouse_jiggle", on);
+    else console.warn("[kvm-ext] jiggler preference not saved: web UI store not found");
+  }
+  async function toggleJiggler() {
+    if (!jigState) return;
+    const on = !jigState.active;
+    try {
+      const r = await fetch("api/hid/set_params?jiggler=" + on, { method: "POST" });
+      if (r.ok) await saveJigglerPref(on);
+      else console.warn("[kvm-ext] jiggler toggle failed:", r.status);
+    } catch (e) { console.warn("[kvm-ext] jiggler toggle failed:", e.message); }
+    refreshJiggler();
+  }
+  function jigglerIcon() {
+    const b = document.createElement("button");
+    b.id = "kvm-ext-jig";
+    b.type = "button";
+    b.setAttribute("aria-label", "Mouse jiggler");
+    b.style.cssText = "display:none;align-items:center;flex:none;padding:0;border:0;background:none;cursor:pointer";
+    b.innerHTML = JIG;
+    b.addEventListener("click", (e) => { e.stopPropagation(); b.blur(); toggleJiggler(); });
+    return b;
+  }
+
   function tryInject() {
     const bar = document.querySelector(".kvm-video-info");
     if (!bar) return;
@@ -335,6 +384,11 @@
       const ref = bar.querySelector("#kvm-ext-mic-chev") || mic;
       ref.insertAdjacentElement("afterend", pipIcon());
     }
+    const status = bar.querySelector(".status-container");
+    if (status && !bar.querySelector("#kvm-ext-jig")) {
+      status.insertAdjacentElement("afterend", jigglerIcon());
+      refreshJiggler();
+    }
     ensureNet();
     bindPiP();
     // Re-apply stored speaker once devices/elements exist.
@@ -348,7 +402,18 @@
     const s = document.createElement("style");
     s.id = "kvm-ext-style";
     s.textContent =
-      ".un-collapse-triangle.un-collapse-triangle-collapsed{left:50%!important;transform:translateX(-50%)!important;}";
+      ".un-collapse-triangle.un-collapse-triangle-collapsed{left:50%!important;transform:translateX(-50%)!important;}" +
+      // Fullscreen auto-hide: both bars leave the layout and overlay the video on demand.
+      // GLKVM sizes the video leaving room for the bars (it never learns it is fullscreen).
+      // min-* beats its inline width/height and keeps the aspect, so mouse mapping holds.
+      "html[data-kvm-fs] #stream-window{min-width:min(100vw,calc(100vh * var(--kvm-ar,1.7778)))!important;min-height:min(100vh,calc(100vw / var(--kvm-ar,1.7778)))!important}" +
+      "html[data-kvm-fs] .un-collapse-triangle.un-collapse-triangle{display:none!important}" +
+      "html[data-kvm-fs] .layout .layout-content.layout-content{height:100%!important}" +
+      "html[data-kvm-fs] .kvm-page-container>:not(.kvm-video-info){height:100%!important}" +
+      "html[data-kvm-fs] .header-box.header-box,html[data-kvm-fs] .kvm-video-info.kvm-video-info{position:fixed;left:0;right:0;z-index:1000;visibility:hidden;transition:transform .2s,visibility .2s}" +
+      "html[data-kvm-fs] .header-box.header-box{top:0;height:50px!important;opacity:1!important;transform:translateY(-100%);background-color:var(--gl-color-bg-surface1)}" +
+      "html[data-kvm-fs] .kvm-video-info.kvm-video-info{bottom:0;transform:translateY(100%)}" +
+      "html[data-kvm-fs][data-kvm-top] .header-box.header-box,html[data-kvm-fs][data-kvm-bottom] .kvm-video-info.kvm-video-info{visibility:visible;transform:none}";
     (document.head || document.documentElement).appendChild(s);
   }
 
@@ -433,14 +498,42 @@
     }
     return !!btn && [...btn.querySelectorAll("use")].some((u) => /fullscreen/i.test(fsHref(u)));
   }
+  // The top or bottom edge reveals that bar at once; returning to the video hides it after
+  // a delay. Anywhere else (the bar, its menus) keeps it.
+  const EDGE_PX = 12, HIDE_MS = 1000;
+  const hideTimers = { top: null, bottom: null };
+  function cancelHide(side) { clearTimeout(hideTimers[side]); hideTimers[side] = null; }
+  function hideBar(side) { cancelHide(side); document.documentElement.removeAttribute("data-kvm-" + side); }
+  function onEdgeMove(e) {
+    if (!document.documentElement.hasAttribute("data-kvm-fs")) return;
+    const at = { top: e.clientY < EDGE_PX, bottom: e.clientY >= window.innerHeight - EDGE_PX };
+    const onVideo = !!(e.target.closest && e.target.closest(".kvm-page"));
+    for (const side of ["top", "bottom"]) {
+      if (at[side]) {
+        cancelHide(side);
+        document.documentElement.setAttribute("data-kvm-" + side, "");
+      } else if (!onVideo) cancelHide(side);
+      else if (!hideTimers[side]) hideTimers[side] = setTimeout(() => hideBar(side), HIDE_MS);
+    }
+  }
+  function syncFullscreenChrome() {
+    hideBar("top");
+    hideBar("bottom");
+    const v = document.getElementById("stream-video");
+    if (v && v.videoHeight) document.documentElement.style.setProperty("--kvm-ar", v.videoWidth / v.videoHeight);
+    document.documentElement.toggleAttribute("data-kvm-fs", !!document.fullscreenElement && cfg().showBarFullscreen);
+  }
+
   let fsBound = false;
   function setupFullscreen() {
     if (fsBound) return;
     fsBound = true;
     document.addEventListener("fullscreenchange", (e) => {
       applyKeyboardLock();
+      syncFullscreenChrome();
       if (cfg().showBarFullscreen) e.stopImmediatePropagation();
     }, true);
+    document.addEventListener("mousemove", onEdgeMove, true);
     document.addEventListener("click", (e) => {
       if (!cfg().showBarFullscreen || !isFullscreenButtonClick(e)) return;
       e.preventDefault();
@@ -463,10 +556,11 @@
     autoSpeaker();
     autoMic();
     startNet();
+    setInterval(refreshJiggler, 3000);
     setupFullscreen();
     tryInject();
     const obs = new MutationObserver(() => {
-      if (!document.querySelector("#kvm-ext-spk-chev, #kvm-ext-mic-chev, #kvm-ext-pip")) schedule();
+      if (!document.querySelector("#kvm-ext-spk-chev, #kvm-ext-mic-chev, #kvm-ext-pip") || !document.querySelector("#kvm-ext-jig")) schedule();
       autoCollapse();
       autoSpeaker();
       autoMic();
